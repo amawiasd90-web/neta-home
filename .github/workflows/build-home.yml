@@ -59,6 +59,9 @@ jobs:
               }
               kotlinOptions { jvmTarget = "17" }
           }
+          dependencies {
+              implementation("androidx.core:core:1.13.1")
+          }
           EOF_4
           mkdir -p NetaHome/app/src/main
           cat > NetaHome/app/src/main/AndroidManifest.xml <<'EOF_5'
