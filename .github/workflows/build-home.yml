@@ -50,8 +50,8 @@ jobs:
                   applicationId = "com.neta.home"
                   minSdk = 26
                   targetSdk = 34
-                  versionCode = 2
-                  versionName = "1.1"
+                  versionCode = 5
+                  versionName = "2.2"
               }
               compileOptions {
                   sourceCompatibility = JavaVersion.VERSION_17
@@ -99,8 +99,17 @@ jobs:
           import android.animation.ValueAnimator
           import android.annotation.SuppressLint
           import android.app.Activity
+          import android.app.AlertDialog
+          import android.content.ComponentName
+          import android.content.Context
           import android.content.Intent
           import android.content.pm.PackageManager
+          import android.content.pm.ResolveInfo
+          import android.graphics.Canvas
+          import android.graphics.Color
+          import android.graphics.Paint
+          import android.graphics.RadialGradient
+          import android.graphics.Shader
           import android.graphics.drawable.GradientDrawable
           import android.location.Location
           import android.location.LocationManager
@@ -109,10 +118,16 @@ jobs:
           import android.os.Looper
           import android.util.Log
           import android.view.Gravity
+          import android.view.MotionEvent
           import android.view.View
           import android.view.animation.LinearInterpolator
+          import android.widget.AdapterView
+          import android.widget.ArrayAdapter
+          import android.widget.BaseAdapter
           import android.widget.Button
           import android.widget.FrameLayout
+          import android.widget.GridView
+          import android.widget.ImageView
           import android.widget.LinearLayout
           import android.widget.TextView
           import androidx.core.app.ActivityCompat
@@ -122,8 +137,26 @@ jobs:
           import java.text.SimpleDateFormat
           import java.util.Calendar
           import java.util.Locale
+          import java.util.TimeZone
           import java.util.concurrent.Executors
           import org.json.JSONObject
+
+          data class Tile(val label: String, val pkg: String, val activity: String)
+
+          class BgView(ctx: Context) : View(ctx) {
+              var touchX = -1000f
+              var touchY = -1000f
+              private val paint = Paint()
+              fun pulse(x: Float, y: Float) { touchX = x; touchY = y; invalidate() }
+              override fun onDraw(canvas: Canvas) {
+                  super.onDraw(canvas)
+                  if (touchX > -999f) {
+                      val r = 260f
+                      paint.shader = RadialGradient(touchX, touchY, r, 0x55FFFFFF, 0x00FFFFFF, Shader.TileMode.CLAMP)
+                      canvas.drawCircle(touchX, touchY, r, paint)
+                  }
+              }
+          }
 
           class MainActivity : Activity() {
               private val io = Executors.newSingleThreadExecutor()
@@ -131,7 +164,54 @@ jobs:
               private lateinit var timeTv: TextView
               private lateinit var dateTv: TextView
               private lateinit var weatherTv: TextView
+              private lateinit var worldTimeTv: TextView
+              private lateinit var dstBtn: Button
               private lateinit var root: FrameLayout
+              private lateinit var bgView: BgView
+              private lateinit var grid: GridView
+              private lateinit var editHintTv: TextView
+              private var editMode = false
+              private val tiles = mutableListOf<Tile>()
+              private var themeIdx = 0
+              private lateinit var gd: GradientDrawable
+              private lateinit var prefs: android.content.SharedPreferences
+
+              private val themes = listOf(
+                  intArrayOf(0xFF1E3C72.toInt(), 0xFF2A5298.toInt()),
+                  intArrayOf(0xFF8E2DE2.toInt(), 0xFF4A00E0.toInt()),
+                  intArrayOf(0xFF0F2027.toInt(), 0xFF2C5364.toInt()),
+                  intArrayOf(0xFFD76D77.toInt(), 0xFF3A1C71.toInt()),
+                  intArrayOf(0xFF134E5E.toInt(), 0xFF71B280.toInt())
+              )
+
+              private val worldCities = listOf(
+                  "الأردن (عمّان)" to "Asia/Amman",
+                  "مكة المكرمة" to "Asia/Riyadh",
+                  "القاهرة" to "Africa/Cairo",
+                  "دبي" to "Asia/Dubai",
+                  "إسطنبول" to "Europe/Istanbul",
+                  "الدوحة" to "Asia/Qatar",
+                  "بغداد" to "Asia/Baghdad",
+                  "الرباط" to "Africa/Casablanca",
+                  "تونس" to "Africa/Tunis",
+                  "لندن" to "Europe/London",
+                  "باريس" to "Europe/Paris",
+                  "برلين" to "Europe/Berlin",
+                  "موسكو" to "Europe/Moscow",
+                  "نيويورك" to "America/New_York",
+                  "لوس أنجلوس" to "America/Los_Angeles",
+                  "تورونتو" to "America/Toronto",
+                  "ساو باولو" to "America/Sao_Paulo",
+                  "طوكيو" to "Asia/Tokyo",
+                  "بكين" to "Asia/Shanghai",
+                  "سول" to "Asia/Seoul",
+                  "نيودلهي" to "Asia/Kolkata",
+                  "جاكرتا" to "Asia/Jakarta",
+                  "كوالالمبور" to "Asia/Kuala_Lumpur",
+                  "سيدني" to "Australia/Sydney",
+                  "أوكلاند" to "Pacific/Auckland",
+                  "جوهانسبرغ" to "Africa/Johannesburg"
+              )
 
               private val tickRunnable = object : Runnable {
                   override fun run() {
@@ -142,64 +222,98 @@ jobs:
 
               override fun onCreate(savedInstanceState: Bundle?) {
                   super.onCreate(savedInstanceState)
+                  prefs = getSharedPreferences("neta_home_prefs", MODE_PRIVATE)
+                  themeIdx = prefs.getInt("theme_idx", 0)
+                  loadTiles()
 
                   root = FrameLayout(this)
-                  val gd = GradientDrawable(
-                      GradientDrawable.Orientation.TL_BR,
-                      intArrayOf(0xFF1E3C72.toInt(), 0xFF2A5298.toInt())
-                  )
+                  gd = GradientDrawable(GradientDrawable.Orientation.TL_BR, themes[themeIdx])
                   root.background = gd
-                  animateGradient(gd)
+                  animateGradient()
+
+                  bgView = BgView(this)
+                  root.addView(bgView, FrameLayout.LayoutParams(-1, -1))
+                  root.setOnTouchListener { _, ev ->
+                      if (ev.action == MotionEvent.ACTION_DOWN || ev.action == MotionEvent.ACTION_MOVE) {
+                          bgView.pulse(ev.x, ev.y)
+                      }
+                      false
+                  }
+                  root.setOnLongClickListener { toggleEditMode(); true }
 
                   val col = LinearLayout(this).apply {
                       orientation = LinearLayout.VERTICAL
                       gravity = Gravity.CENTER
                   }
                   timeTv = TextView(this).apply {
-                      textSize = 90f; setTextColor(0xFFFFFFFF.toInt()); gravity = Gravity.CENTER
+                      textSize = 70f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
                       setTypeface(typeface, android.graphics.Typeface.BOLD)
                   }
                   dateTv = TextView(this).apply {
-                      textSize = 24f; setTextColor(0xFFE0E0E0.toInt()); gravity = Gravity.CENTER
-                      setPadding(0, 16, 0, 40)
+                      textSize = 18f; setTextColor(0xFFE0E0E0.toInt()); gravity = Gravity.CENTER
+                      setPadding(0, 8, 0, 4)
                   }
                   weatherTv = TextView(this).apply {
-                      textSize = 30f; setTextColor(0xFFFFFFFF.toInt()); gravity = Gravity.CENTER
+                      textSize = 20f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
                       text = "جاري جلب الطقس..."
+                      setPadding(0, 0, 0, 4)
                   }
+                  worldTimeTv = TextView(this).apply {
+                      textSize = 16f; setTextColor(0xFFE0E0E0.toInt()); gravity = Gravity.CENTER
+                      setPadding(0, 0, 0, 16)
+                      setOnClickListener { openCityPicker() }
+                  }
+                  editHintTv = TextView(this).apply {
+                      textSize = 13f; setTextColor(0xCCFFFFFF.toInt()); gravity = Gravity.CENTER
+                      text = "اضغط مطولاً على الخلفية لإضافة أو حذف اختصارات"
+                  }
+                  grid = GridView(this).apply {
+                      numColumns = 5
+                      horizontalSpacing = 24
+                      verticalSpacing = 24
+                      setPadding(16, 8, 16, 8)
+                  }
+                  grid.adapter = TileAdapter()
+                  grid.onItemClickListener = AdapterView.OnItemClickListener { _, _, pos, _ ->
+                      if (editMode) {
+                          if (pos == tiles.size) openAppPicker() else removeTile(pos)
+                      } else {
+                          if (pos == tiles.size) openAllApps() else launchTile(tiles[pos])
+                      }
+                  }
+
+                  val bottomRow = LinearLayout(this).apply {
+                      orientation = LinearLayout.HORIZONTAL
+                      gravity = Gravity.CENTER
+                  }
+                  bottomRow.addView(Button(this).apply {
+                      text = "تغيير الخلفية"
+                      setOnClickListener { cycleTheme() }
+                  })
+                  bottomRow.addView(Button(this).apply {
+                      text = "كل التطبيقات"
+                      setOnClickListener { openAllApps() }
+                  })
+                  bottomRow.addView(Button(this).apply {
+                      text = "تغيير الدولة"
+                      setOnClickListener { openCityPicker() }
+                  })
+                  dstBtn = Button(this).apply {
+                      setOnClickListener { toggleDst() }
+                  }
+                  bottomRow.addView(dstBtn)
+
                   col.addView(timeTv)
                   col.addView(dateTv)
                   col.addView(weatherTv)
-                  root.addView(col, FrameLayout.LayoutParams(
-                      FrameLayout.LayoutParams.WRAP_CONTENT,
-                      FrameLayout.LayoutParams.WRAP_CONTENT,
-                      Gravity.CENTER
-                  ))
+                  col.addView(worldTimeTv)
+                  col.addView(grid, LinearLayout.LayoutParams(-2, -2))
+                  col.addView(editHintTv)
+                  col.addView(bottomRow)
 
-                  // زر لفتح قائمة كل تطبيقات السيارة (مهم جداً حتى لا يُحبس المستخدم داخل هذه الشاشة فقط)
-                  val appsBtn = Button(this).apply {
-                      text = "كل التطبيقات"
-                      setOnClickListener {
-                          try {
-                              startActivity(Intent(Intent.ACTION_ALL_APPS))
-                          } catch (e: Throwable) {
-                              try {
-                                  val i = Intent(Intent.ACTION_MAIN)
-                                  i.addCategory(Intent.CATEGORY_APP_GALLERY)
-                                  startActivity(i)
-                              } catch (e2: Throwable) {
-                                  Log.e("NetaHome", "cannot open app drawer", e2)
-                              }
-                          }
-                      }
-                  }
-                  root.addView(appsBtn, FrameLayout.LayoutParams(
-                      FrameLayout.LayoutParams.WRAP_CONTENT,
-                      FrameLayout.LayoutParams.WRAP_CONTENT,
-                      Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-                  ).apply { bottomMargin = 40 })
-
+                  root.addView(col, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
                   setContentView(root)
+                  updateDstBtnLabel()
 
                   if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION)
                       != PackageManager.PERMISSION_GRANTED) {
@@ -210,38 +324,177 @@ jobs:
                   } else {
                       fetchWeather()
                   }
+                  refreshEditUi()
+              }
+
+              // ---------- Tiles persistence ----------
+              private fun loadTiles() {
+                  tiles.clear()
+                  val raw = prefs.getString("tiles", "") ?: ""
+                  if (raw.isNotEmpty()) {
+                      raw.split(";;").forEach {
+                          val parts = it.split("||")
+                          if (parts.size == 3) tiles.add(Tile(parts[0], parts[1], parts[2]))
+                      }
+                  }
+              }
+
+              private fun saveTiles() {
+                  val raw = tiles.joinToString(";;") { "${it.label}||${it.pkg}||${it.activity}" }
+                  prefs.edit().putString("tiles", raw).apply()
+              }
+
+              private fun removeTile(pos: Int) {
+                  if (pos < tiles.size) {
+                      tiles.removeAt(pos)
+                      saveTiles()
+                      (grid.adapter as TileAdapter).notifyDataSetChanged()
+                  }
+              }
+
+              private fun launchTile(t: Tile) {
+                  try {
+                      val i = Intent()
+                      i.component = ComponentName(t.pkg, t.activity)
+                      i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                      startActivity(i)
+                  } catch (e: Throwable) {
+                      Log.e("NetaHome", "launch error", e)
+                  }
+              }
+
+              private fun openAllApps() {
+                  try {
+                      startActivity(Intent(Intent.ACTION_ALL_APPS))
+                  } catch (e: Throwable) {
+                      openAppPicker()
+                  }
+              }
+
+              private fun openAppPicker() {
+                  val pm = packageManager
+                  val intent = Intent(Intent.ACTION_MAIN, null).addCategory(Intent.CATEGORY_LAUNCHER)
+                  val resolved: List<ResolveInfo> = pm.queryIntentActivities(intent, 0)
+                      .sortedBy { it.loadLabel(pm).toString() }
+                  val labels = resolved.map { it.loadLabel(pm).toString() }.toTypedArray()
+                  AlertDialog.Builder(this)
+                      .setTitle("اختر تطبيقاً لإضافته")
+                      .setItems(labels) { _, which ->
+                          val ai = resolved[which].activityInfo
+                          tiles.add(Tile(labels[which], ai.packageName, ai.name))
+                          saveTiles()
+                          (grid.adapter as TileAdapter).notifyDataSetChanged()
+                      }
+                      .setNegativeButton("إلغاء", null)
+                      .show()
+              }
+
+              private fun toggleEditMode() {
+                  editMode = !editMode
+                  refreshEditUi()
+                  (grid.adapter as TileAdapter).notifyDataSetChanged()
+              }
+
+              private fun refreshEditUi() {
+                  editHintTv.text = if (editMode) "وضع التعديل: اضغط + لإضافة، أو اضغط أي مربع لحذفه. اضغط مطولاً للخروج"
+                  else "اضغط مطولاً على الخلفية لإضافة أو حذف اختصارات"
+              }
+
+              // ---------- Tile grid adapter ----------
+              inner class TileAdapter : BaseAdapter() {
+                  override fun getCount() = tiles.size + 1
+                  override fun getItem(position: Int): Any = position
+                  override fun getItemId(position: Int) = position.toLong()
+                  override fun getView(position: Int, convertView: View?, parent: android.view.ViewGroup?): View {
+                      val box = LinearLayout(this@MainActivity).apply {
+                          orientation = LinearLayout.VERTICAL
+                          gravity = Gravity.CENTER
+                          setPadding(18, 18, 18, 18)
+                          val gdBox = GradientDrawable()
+                          gdBox.cornerRadius = 28f
+                          gdBox.setColor(if (editMode && position < tiles.size) 0x66FF5555 else 0x33FFFFFF)
+                          background = gdBox
+                      }
+                      val icon = ImageView(this@MainActivity).apply {
+                          layoutParams = LinearLayout.LayoutParams(64, 64)
+                      }
+                      val label = TextView(this@MainActivity).apply {
+                          textSize = 11f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
+                          maxLines = 1
+                      }
+                      if (position == tiles.size) {
+                          label.text = if (editMode) "+ إضافة" else "كل التطبيقات"
+                      } else {
+                          val t = tiles[position]
+                          label.text = if (editMode) "حذف: ${t.label}" else t.label
+                          try {
+                              icon.setImageDrawable(packageManager.getActivityIcon(ComponentName(t.pkg, t.activity)))
+                          } catch (e: Throwable) { }
+                      }
+                      box.addView(icon)
+                      box.addView(label)
+                      return box
+                  }
+              }
+
+              private fun selectedCityId(): String = prefs.getString("world_tz", "Asia/Riyadh") ?: "Asia/Riyadh"
+              private fun selectedCityLabel(): String {
+                  val id = selectedCityId()
+                  return worldCities.firstOrNull { it.second == id }?.first ?: "مكة المكرمة"
+              }
+
+              private fun openCityPicker() {
+                  val labels = worldCities.map { it.first }.toTypedArray()
+                  AlertDialog.Builder(this)
+                      .setTitle("اختر الدولة أو المدينة")
+                      .setItems(labels) { _, which ->
+                          prefs.edit().putString("world_tz", worldCities[which].second).apply()
+                          updateClock()
+                      }
+                      .setNegativeButton("إلغاء", null)
+                      .show()
+              }
+
+              private fun isSummerTime(): Boolean = prefs.getBoolean("summer_time", false)
+
+              private fun toggleDst() {
+                  prefs.edit().putBoolean("summer_time", !isSummerTime()).apply()
+                  updateDstBtnLabel()
+                  updateClock()
+              }
+
+              private fun updateDstBtnLabel() {
+                  dstBtn.text = if (isSummerTime()) "التوقيت: صيفي (+1 س)" else "التوقيت: شتوي"
+              }
+
+              // ---------- Background theme ----------
+              private fun cycleTheme() {
+                  themeIdx = (themeIdx + 1) % themes.size
+                  prefs.edit().putInt("theme_idx", themeIdx).apply()
+                  gd.colors = themes[themeIdx]
+              }
+
+              private fun animateGradient() {
+                  val runner = object : Runnable {
+                      override fun run() {
+                          val next = themes[(themeIdx + 1) % themes.size]
+                          val cur = gd.colors ?: themes[themeIdx]
+                          val a1 = ValueAnimator.ofObject(ArgbEvaluator(), cur[0], next[0])
+                          val a2 = ValueAnimator.ofObject(ArgbEvaluator(), cur[1], next[1])
+                          a1.duration = 8000; a2.duration = 8000
+                          a1.interpolator = LinearInterpolator(); a2.interpolator = LinearInterpolator()
+                          a1.addUpdateListener { gd.colors = intArrayOf(it.animatedValue as Int, gd.colors?.getOrNull(1) ?: next[1]) }
+                          a2.addUpdateListener { gd.colors = intArrayOf(gd.colors?.getOrNull(0) ?: next[0], it.animatedValue as Int) }
+                          a1.start(); a2.start()
+                          mainHandler.postDelayed(this, 8000)
+                      }
+                  }
+                  mainHandler.postDelayed(runner, 8000)
               }
 
               override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
                   super.onRequestPermissionsResult(requestCode, permissions, grantResults)
                   if (requestCode == 10) fetchWeather()
-              }
-
-              private fun animateGradient(gd: GradientDrawable) {
-                  val colorSets = listOf(
-                      intArrayOf(0xFF1E3C72.toInt(), 0xFF2A5298.toInt()),
-                      intArrayOf(0xFF2A5298.toInt(), 0xFF6DD5FA.toInt()),
-                      intArrayOf(0xFF6DD5FA.toInt(), 0xFF1E3C72.toInt())
-                  )
-                  var idx = 0
-                  fun animateTo(next: IntArray) {
-                      val current = intArrayOf(colorSets[idx][0], colorSets[idx][1])
-                      val a1 = ValueAnimator.ofObject(ArgbEvaluator(), current[0], next[0])
-                      val a2 = ValueAnimator.ofObject(ArgbEvaluator(), current[1], next[1])
-                      a1.duration = 6000; a2.duration = 6000
-                      a1.interpolator = LinearInterpolator(); a2.interpolator = LinearInterpolator()
-                      a1.addUpdateListener { gd.colors = intArrayOf(it.animatedValue as Int, gd.colors?.getOrNull(1) ?: next[1]) }
-                      a2.addUpdateListener { gd.colors = intArrayOf(gd.colors?.getOrNull(0) ?: next[0], it.animatedValue as Int) }
-                      a1.start(); a2.start()
-                  }
-                  val runner = object : Runnable {
-                      override fun run() {
-                          idx = (idx + 1) % colorSets.size
-                          animateTo(colorSets[idx])
-                          mainHandler.postDelayed(this, 6000)
-                      }
-                  }
-                  mainHandler.postDelayed(runner, 6000)
               }
 
               @SuppressLint("MissingPermission")
@@ -288,13 +541,24 @@ jobs:
               private val arMonths = arrayOf("يناير","فبراير","مارس","أبريل","مايو","يونيو","يوليو","أغسطس","سبتمبر","أكتوبر","نوفمبر","ديسمبر")
 
               private fun updateClock() {
+                  val offsetHours = if (isSummerTime()) 1 else 0
+
                   val cal = Calendar.getInstance()
+                  cal.add(Calendar.HOUR_OF_DAY, offsetHours)
                   val timeFmt = SimpleDateFormat("hh:mm", Locale.US)
                   val ampm = if (cal.get(Calendar.AM_PM) == Calendar.AM) "ص" else "م"
                   timeTv.text = timeFmt.format(cal.time) + " " + ampm
                   val day = arDays[cal.get(Calendar.DAY_OF_WEEK) - 1]
                   val month = arMonths[cal.get(Calendar.MONTH)]
                   dateTv.text = "$day، ${cal.get(Calendar.DAY_OF_MONTH)} $month ${cal.get(Calendar.YEAR)}"
+
+                  val tz = TimeZone.getTimeZone(selectedCityId())
+                  val worldFmt = SimpleDateFormat("hh:mm", Locale.US)
+                  worldFmt.timeZone = tz
+                  val worldCal = Calendar.getInstance(tz)
+                  worldCal.add(Calendar.HOUR_OF_DAY, offsetHours)
+                  val worldAmpm = if (worldCal.get(Calendar.AM_PM) == Calendar.AM) "ص" else "م"
+                  worldTimeTv.text = "الوقت في ${selectedCityLabel()}: ${worldFmt.format(worldCal.time)} $worldAmpm"
               }
 
               override fun onResume() {
