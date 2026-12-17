@@ -50,8 +50,8 @@ jobs:
                   applicationId = "com.neta.home"
                   minSdk = 26
                   targetSdk = 34
-                  versionCode = 9
-                  versionName = "4.2"
+                  versionCode = 10
+                  versionName = "4.3"
               }
               signingConfigs {
                   getByName("debug") {
@@ -146,6 +146,7 @@ jobs:
           import android.widget.FrameLayout
           import android.widget.ImageView
           import android.widget.LinearLayout
+          import android.widget.ScrollView
           import android.widget.TextView
           import androidx.core.app.ActivityCompat
           import androidx.core.content.ContextCompat
@@ -194,6 +195,7 @@ jobs:
               private lateinit var bgImageView: ImageView
               private lateinit var ringContainer: FrameLayout
               private var editMode = false
+              private var settingsDialog: AlertDialog? = null
 
               private val FIXED_SLOTS = 8
               private val slots = arrayOfNulls<Tile>(FIXED_SLOTS)
@@ -334,8 +336,8 @@ jobs:
                       gravity = Gravity.CENTER
                   }
                   bottomRow.addView(Button(this).apply {
-                      text = "الخلفية"
-                      setOnClickListener { openBackgroundMenu() }
+                      text = "⚙ الإعدادات"
+                      setOnClickListener { openSettingsDialog() }
                   })
                   bottomRow.addView(Button(this).apply {
                       text = "تغيير الدولة"
@@ -538,6 +540,87 @@ jobs:
                           ringContainer.addView(bubble, lp)
                       }
                   }
+              }
+
+              // ---------- Settings screen: background + reorder ----------
+              private fun openSettingsDialog() {
+                  val sv = ScrollView(this)
+                  val col = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      setPadding(dp(16), dp(16), dp(16), dp(16))
+                  }
+
+                  col.addView(TextView(this).apply {
+                      text = "الخلفية"; textSize = 16f
+                      setTypeface(typeface, android.graphics.Typeface.BOLD)
+                      setPadding(0, 0, 0, 8)
+                  })
+                  col.addView(Button(this).apply {
+                      text = "تغيير صورة الخلفية"
+                      setOnClickListener { settingsDialog?.dismiss(); pickBackgroundImage() }
+                  })
+                  col.addView(Button(this).apply {
+                      text = "استخدام تدرّج ألوان متحرك بدل الصورة"
+                      setOnClickListener {
+                          prefs.edit().putBoolean("bg_mode_image", false).apply()
+                          applyBackground()
+                          settingsDialog?.dismiss()
+                      }
+                  })
+
+                  col.addView(TextView(this).apply {
+                      text = "ترتيب الاختصارات حول الحلقة"; textSize = 16f
+                      setTypeface(typeface, android.graphics.Typeface.BOLD)
+                      setPadding(0, 24, 0, 8)
+                  })
+                  for (i in 0 until FIXED_SLOTS) {
+                      val t = slots[i]
+                      val row = LinearLayout(this).apply {
+                          orientation = LinearLayout.HORIZONTAL
+                          gravity = Gravity.CENTER_VERTICAL
+                          setPadding(0, 6, 0, 6)
+                      }
+                      val label = TextView(this).apply {
+                          text = t?.label ?: "فارغ"; textSize = 14f
+                          layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+                      }
+                      val upBtn = Button(this).apply {
+                          text = "▲"
+                          setOnClickListener {
+                              swapSlots(i, (i - 1 + FIXED_SLOTS) % FIXED_SLOTS)
+                              settingsDialog?.dismiss()
+                              openSettingsDialog()
+                          }
+                      }
+                      val downBtn = Button(this).apply {
+                          text = "▼"
+                          setOnClickListener {
+                              swapSlots(i, (i + 1) % FIXED_SLOTS)
+                              settingsDialog?.dismiss()
+                              openSettingsDialog()
+                          }
+                      }
+                      row.addView(label)
+                      row.addView(upBtn)
+                      row.addView(downBtn)
+                      col.addView(row)
+                  }
+
+                  sv.addView(col)
+                  settingsDialog = AlertDialog.Builder(this)
+                      .setTitle("إعدادات شاشة نيتا")
+                      .setView(sv)
+                      .setPositiveButton("تم", null)
+                      .create()
+                  settingsDialog?.show()
+              }
+
+              private fun swapSlots(a: Int, b: Int) {
+                  val tmp = slots[a]
+                  slots[a] = slots[b]
+                  slots[b] = tmp
+                  saveSlots()
+                  buildBubbles()
               }
 
               // ---------- Background: image or animated gradient ----------
