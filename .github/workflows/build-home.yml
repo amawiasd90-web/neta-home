@@ -50,8 +50,8 @@ jobs:
                   applicationId = "com.neta.home"
                   minSdk = 26
                   targetSdk = 34
-                  versionCode = 10
-                  versionName = "4.3"
+                  versionCode = 11
+                  versionName = "5.0"
               }
               signingConfigs {
                   getByName("debug") {
@@ -83,6 +83,8 @@ jobs:
               <uses-permission android:name="android.permission.INTERNET" />
               <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
               <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+              <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+              <uses-permission android:name="android.permission.BLUETOOTH" />
               <queries>
                   <intent>
                       <action android:name="android.intent.action.MAIN" />
@@ -119,6 +121,7 @@ jobs:
           import android.annotation.SuppressLint
           import android.app.Activity
           import android.app.AlertDialog
+          import android.bluetooth.BluetoothAdapter
           import android.content.ComponentName
           import android.content.Intent
           import android.content.pm.PackageManager
@@ -133,9 +136,11 @@ jobs:
           import android.location.Location
           import android.location.LocationManager
           import android.net.Uri
+          import android.net.wifi.WifiManager
           import android.os.Bundle
           import android.os.Handler
           import android.os.Looper
+          import android.provider.Settings
           import android.util.Log
           import android.view.Gravity
           import android.view.MotionEvent
@@ -144,6 +149,7 @@ jobs:
           import android.widget.Button
           import android.widget.EditText
           import android.widget.FrameLayout
+          import android.widget.HorizontalScrollView
           import android.widget.ImageView
           import android.widget.LinearLayout
           import android.widget.ScrollView
@@ -157,9 +163,6 @@ jobs:
           import java.util.Locale
           import java.util.TimeZone
           import java.util.concurrent.Executors
-          import kotlin.math.cos
-          import kotlin.math.min
-          import kotlin.math.sin
           import org.json.JSONObject
 
           data class Tile(val label: String, val pkg: String, val activity: String)
@@ -173,7 +176,7 @@ jobs:
                   super.onDraw(canvas)
                   if (touchX > -1999f) {
                       val r = 280f
-                      paint.shader = RadialGradient(touchX, touchY, r, 0x55FFFFFF, 0x00FFFFFF, Shader.TileMode.CLAMP)
+                      paint.shader = RadialGradient(touchX, touchY, r, 0x40FFFFFF, 0x00FFFFFF, Shader.TileMode.CLAMP)
                       canvas.drawCircle(touchX, touchY, r, paint)
                   }
               }
@@ -183,17 +186,17 @@ jobs:
               private val io = Executors.newSingleThreadExecutor()
               private val mainHandler = Handler(Looper.getMainLooper())
 
+              private lateinit var localBigTv: TextView
               private lateinit var dateTv: TextView
               private lateinit var weatherTv: TextView
-              private lateinit var localBigTv: TextView
-              private lateinit var worldBigTv: TextView
-              private lateinit var worldCityLabelTv: TextView
+              private lateinit var worldLineTv: TextView
+              private lateinit var wifiCard: TextView
+              private lateinit var btCard: TextView
               private lateinit var editHintTv: TextView
-              private lateinit var dstBtn: Button
+              private lateinit var dockRow: LinearLayout
               private lateinit var root: FrameLayout
               private lateinit var bgView: BgView
               private lateinit var bgImageView: ImageView
-              private lateinit var ringContainer: FrameLayout
               private var editMode = false
               private var settingsDialog: AlertDialog? = null
 
@@ -210,6 +213,11 @@ jobs:
                   intArrayOf(0xFF0F2027.toInt(), 0xFF2C5364.toInt()),
                   intArrayOf(0xFFD76D77.toInt(), 0xFF3A1C71.toInt()),
                   intArrayOf(0xFF134E5E.toInt(), 0xFF71B280.toInt())
+              )
+
+              private val tileColors = listOf(
+                  0xFF8E44AD.toInt(), 0xFF2980B9.toInt(), 0xFF27AE60.toInt(), 0xFFE67E22.toInt(),
+                  0xFF16A085.toInt(), 0xFFD35400.toInt(), 0xFF34495E.toInt(), 0xFFC0392B.toInt()
               )
 
               private val worldCities = listOf(
@@ -275,94 +283,78 @@ jobs:
                       false
                   }
 
-                  val col = LinearLayout(this).apply {
+                  // ---------- أعلى اليسار: الساعة + التاريخ + الطقس + بطاقتا واي فاي وبلوتوث ----------
+                  val topLeft = LinearLayout(this).apply {
                       orientation = LinearLayout.VERTICAL
-                      gravity = Gravity.CENTER
-                  }
-
-                  dateTv = TextView(this).apply {
-                      textSize = 15f; setTextColor(0xFFE0E0E0.toInt()); gravity = Gravity.CENTER
-                  }
-                  weatherTv = TextView(this).apply {
-                      textSize = 15f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
-                      text = "جاري جلب الطقس..."
-                      setPadding(0, 2, 0, 10)
-                  }
-
-                  ringContainer = FrameLayout(this).apply {
-                      background = GradientDrawable().apply {
-                          shape = GradientDrawable.OVAL
-                          setStroke(dp(2), 0x55FFFFFF)
-                          setColor(Color.TRANSPARENT)
-                      }
-                      setOnLongClickListener { toggleEditMode(); true }
-                  }
-
-                  val centerCol = LinearLayout(this).apply {
-                      orientation = LinearLayout.VERTICAL
-                      gravity = Gravity.CENTER
+                      setPadding(dp(24), dp(16), dp(16), dp(16))
                   }
                   localBigTv = TextView(this).apply {
-                      textSize = 46f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
+                      textSize = 48f; setTextColor(Color.WHITE)
                       setTypeface(typeface, android.graphics.Typeface.BOLD)
                   }
-                  val localLabelTv = TextView(this).apply {
-                      textSize = 12f; setTextColor(0xFFCCCCCC.toInt()); gravity = Gravity.CENTER
-                      text = "التوقيت المحلي"
+                  dateTv = TextView(this).apply {
+                      textSize = 14f; setTextColor(0xFFE0E0E0.toInt())
+                      setPadding(0, 2, 0, 2)
+                  }
+                  weatherTv = TextView(this).apply {
+                      textSize = 14f; setTextColor(Color.WHITE)
+                      text = "جاري جلب الطقس..."
                       setPadding(0, 0, 0, 10)
                   }
-                  worldBigTv = TextView(this).apply {
-                      textSize = 38f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
-                      setTypeface(typeface, android.graphics.Typeface.BOLD)
+                  worldLineTv = TextView(this).apply {
+                      textSize = 13f; setTextColor(0xFFD0D0D0.toInt())
+                      setPadding(0, 0, 0, 14)
                       setOnClickListener { openCityPicker() }
                   }
-                  worldCityLabelTv = TextView(this).apply {
-                      textSize = 12f; setTextColor(0xFFCCCCCC.toInt()); gravity = Gravity.CENTER
-                      setOnClickListener { openCityPicker() }
+                  wifiCard = quickCard("📶", "Wi-Fi")
+                  btCard = quickCard("🔵", "Bluetooth")
+                  wifiCard.setOnClickListener {
+                      try { startActivity(Intent(Settings.ACTION_WIFI_SETTINGS)) } catch (e: Throwable) { }
                   }
-                  centerCol.addView(localBigTv)
-                  centerCol.addView(localLabelTv)
-                  centerCol.addView(worldBigTv)
-                  centerCol.addView(worldCityLabelTv)
-                  ringContainer.addView(centerCol, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
-
-                  editHintTv = TextView(this).apply {
-                      textSize = 12f; setTextColor(0xCCFFFFFF.toInt()); gravity = Gravity.CENTER
-                      setPadding(0, 10, 0, 4)
+                  btCard.setOnClickListener {
+                      try { startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)) } catch (e: Throwable) { }
                   }
+                  topLeft.addView(localBigTv)
+                  topLeft.addView(dateTv)
+                  topLeft.addView(weatherTv)
+                  topLeft.addView(worldLineTv)
+                  topLeft.addView(wifiCard)
+                  topLeft.addView(btCard, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(8) })
+                  root.addView(topLeft, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.START))
 
-                  val bottomRow = LinearLayout(this).apply {
+                  // ---------- أسفل الشاشة: صف الاختصارات الثابت ----------
+                  val scrim = View(this).apply {
+                      background = GradientDrawable(
+                          GradientDrawable.Orientation.BOTTOM_TOP,
+                          intArrayOf(0xAA000000.toInt(), 0x00000000)
+                      )
+                  }
+                  root.addView(scrim, FrameLayout.LayoutParams(-1, dp(150), Gravity.BOTTOM))
+
+                  dockRow = LinearLayout(this).apply {
                       orientation = LinearLayout.HORIZONTAL
-                      gravity = Gravity.CENTER
+                      gravity = Gravity.CENTER_VERTICAL
+                      setPadding(dp(16), dp(8), dp(16), dp(10))
+                      setOnLongClickListener { toggleEditMode(); true }
                   }
-                  bottomRow.addView(Button(this).apply {
-                      text = "⚙ الإعدادات"
-                      setOnClickListener { openSettingsDialog() }
-                  })
-                  bottomRow.addView(Button(this).apply {
-                      text = "تغيير الدولة"
-                      setOnClickListener { openCityPicker() }
-                  })
-                  dstBtn = Button(this).apply {
-                      setOnClickListener { toggleDst() }
+                  val dockScroll = HorizontalScrollView(this).apply {
+                      isHorizontalScrollBarEnabled = false
+                      addView(dockRow)
                   }
-                  bottomRow.addView(dstBtn)
+                  val bottomCol = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                  }
+                  editHintTv = TextView(this).apply {
+                      textSize = 11f; setTextColor(0xCCFFFFFF.toInt()); gravity = Gravity.CENTER
+                  }
+                  bottomCol.addView(editHintTv)
+                  bottomCol.addView(dockScroll)
+                  root.addView(bottomCol, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
 
-                  val dm = resources.displayMetrics
-                  val ringSize = (min(dm.widthPixels, dm.heightPixels) * 0.92f).toInt()
-
-                  col.addView(dateTv)
-                  col.addView(weatherTv)
-                  col.addView(ringContainer, LinearLayout.LayoutParams(ringSize, ringSize))
-                  col.addView(editHintTv)
-                  col.addView(bottomRow)
-
-                  root.addView(col, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
                   setContentView(root)
                   applyBackground()
-                  updateDstBtnLabel()
                   refreshEditUi()
-                  buildBubbles()
+                  refreshDock()
 
                   if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION)
                       != PackageManager.PERMISSION_GRANTED) {
@@ -373,6 +365,43 @@ jobs:
                   } else {
                       fetchWeather()
                   }
+              }
+
+              private fun quickCard(emoji: String, title: String): TextView {
+                  return TextView(this).apply {
+                      text = "$emoji  $title"
+                      textSize = 13f; setTextColor(Color.WHITE)
+                      setPadding(dp(14), dp(8), dp(14), dp(8))
+                      background = GradientDrawable().apply {
+                          cornerRadius = dp(10).toFloat()
+                          setColor(0x55000000)
+                      }
+                  }
+              }
+
+              override fun onResume() {
+                  super.onResume()
+                  mainHandler.post(tickRunnable)
+                  refreshQuickCards()
+              }
+
+              override fun onPause() {
+                  super.onPause()
+                  mainHandler.removeCallbacks(tickRunnable)
+              }
+
+              @SuppressLint("MissingPermission")
+              private fun refreshQuickCards() {
+                  try {
+                      val wm = applicationContext.getSystemService(WIFI_SERVICE) as? WifiManager
+                      val wifiOn = wm?.isWifiEnabled == true
+                      wifiCard.text = if (wifiOn) "📶  Wi-Fi: مفعّل" else "📶  Wi-Fi: متوقف"
+                  } catch (e: Throwable) { }
+                  try {
+                      val ba = BluetoothAdapter.getDefaultAdapter()
+                      val btOn = ba?.isEnabled == true
+                      btCard.text = if (btOn) "🔵  بلوتوث: مفعّل" else "🔵  بلوتوث: متوقف"
+                  } catch (e: Throwable) { }
               }
 
               // ---------- Fixed slots persistence ----------
@@ -421,7 +450,7 @@ jobs:
                           val ai = resolved[which].activityInfo
                           slots[slotIndex] = Tile(labels[which], ai.packageName, ai.name)
                           saveSlots()
-                          buildBubbles()
+                          refreshDock()
                       }
                       .setNegativeButton("إلغاء", null)
                       .show()
@@ -437,7 +466,7 @@ jobs:
                               0 -> launchTile(t)
                               1 -> renameSlotDialog(slotIndex)
                               2 -> openAppPickerForSlot(slotIndex)
-                              3 -> { slots[slotIndex] = null; saveSlots(); buildBubbles() }
+                              3 -> { slots[slotIndex] = null; saveSlots(); refreshDock() }
                           }
                       }
                       .show()
@@ -453,13 +482,13 @@ jobs:
                           val newLabel = input.text.toString().ifBlank { t.label }
                           slots[slotIndex] = t.copy(label = newLabel)
                           saveSlots()
-                          buildBubbles()
+                          refreshDock()
                       }
                       .setNegativeButton("إلغاء", null)
                       .show()
               }
 
-              private fun onBubbleTap(slotIndex: Int) {
+              private fun onTileTap(slotIndex: Int) {
                   val t = slots[slotIndex]
                   if (editMode) {
                       if (t == null) openAppPickerForSlot(slotIndex) else openSlotOptionsDialog(slotIndex)
@@ -471,83 +500,82 @@ jobs:
               private fun toggleEditMode() {
                   editMode = !editMode
                   refreshEditUi()
-                  buildBubbles()
+                  refreshDock()
               }
 
               private fun refreshEditUi() {
-                  editHintTv.text = if (editMode) "وضع التعديل: اضغط أي فقاعة لتعديلها أو تعبئتها. اضغط مطولاً للخروج"
-                  else "اضغط مطولاً على الحلقة لتعديل الاختصارات"
+                  editHintTv.text = if (editMode) "وضع التعديل: اضغط أي اختصار لتعديله أو تعبئته. اضغط مطولاً للخروج"
+                  else "اضغط مطولاً على صف الاختصارات لتعديلها"
               }
 
-              // ---------- Fixed bubble icons ----------
-              private fun buildBubbles() {
-                  // أزل كل الفقاعات القديمة فقط (العنصر الأول centerCol يبقى)
-                  while (ringContainer.childCount > 1) ringContainer.removeViewAt(1)
-                  ringContainer.post {
-                      val w = ringContainer.width
-                      val h = ringContainer.height
-                      if (w == 0 || h == 0) return@post
-                      val cx = w / 2f
-                      val cy = h / 2f
-                      val bubbleSize = dp(52)
-                      val boxW = dp(66)
-                      val boxHalf = boxW / 2f
-                      // نصف قطر الحلقة بحيث يتسع لثماني فقاعات دون تلاصق: نحسب أقصى نصف قطر
-                      // تسمح به الشاشة، ثم نحسب أصغر نصف قطر يمنع التراكب بين الفقاعات المتجاورة،
-                      // ونأخذ الأصغر بينهما حتى لا تخرج الفقاعات عن حدود الدائرة.
-                      val maxFit = (min(w, h) / 2f) - boxHalf - dp(4)
-                      val neededForNoOverlap = (boxW * 1.15f) / (2f * kotlin.math.sin(Math.PI.toFloat() / FIXED_SLOTS))
-                      val ringRadius = min(maxFit, neededForNoOverlap)
-                      for (i in 0 until FIXED_SLOTS) {
-                          val angle = Math.toRadians((-90.0 + i * (360.0 / FIXED_SLOTS)))
-                          val bx = cx + ringRadius * cos(angle).toFloat()
-                          val by = cy + ringRadius * sin(angle).toFloat()
-
-                          val bubble = LinearLayout(this).apply {
-                              orientation = LinearLayout.VERTICAL
-                              gravity = Gravity.CENTER
-                          }
-                          val circle = FrameLayout(this).apply {
-                              background = GradientDrawable().apply {
-                                  shape = GradientDrawable.OVAL
-                                  setColor(if (editMode) 0x66FFFFFF.toInt() else 0x33FFFFFF.toInt())
-                                  setStroke(dp(1), 0x66FFFFFF)
-                              }
-                          }
-                          val t = slots[i]
-                          val icon = ImageView(this)
-                          if (t != null) {
-                              try {
-                                  icon.setImageDrawable(packageManager.getActivityIcon(ComponentName(t.pkg, t.activity)))
-                              } catch (e: Throwable) { }
-                              circle.addView(icon, FrameLayout.LayoutParams(dp(44), dp(44), Gravity.CENTER))
-                          } else {
-                              val plus = TextView(this).apply {
-                                  text = "+"; textSize = 26f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
-                              }
-                              circle.addView(plus, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
-                          }
-                          val label = TextView(this).apply {
-                              textSize = 11f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
-                              maxLines = 1
-                              ellipsize = android.text.TextUtils.TruncateAt.END
-                              text = t?.label ?: "إضافة"
-                              setPadding(2, 2, 2, 2)
-                          }
-                          val boxH = bubbleSize + dp(26)
-                          bubble.addView(circle, LinearLayout.LayoutParams(bubbleSize, bubbleSize))
-                          bubble.addView(label, LinearLayout.LayoutParams(boxW, -2))
-                          bubble.setOnClickListener { onBubbleTap(i) }
-
-                          val lp = FrameLayout.LayoutParams(boxW, boxH)
-                          lp.leftMargin = (bx - boxW / 2f).toInt().coerceIn(0, (w - boxW).coerceAtLeast(0))
-                          lp.topMargin = (by - boxH / 2f).toInt().coerceIn(0, (h - boxH).coerceAtLeast(0))
-                          ringContainer.addView(bubble, lp)
+              // ---------- صف الاختصارات الثابت (مربعات ملونة) ----------
+              private fun refreshDock() {
+                  dockRow.removeAllViews()
+                  val tileSize = dp(60)
+                  for (i in 0 until FIXED_SLOTS) {
+                      val t = slots[i]
+                      val col = LinearLayout(this).apply {
+                          orientation = LinearLayout.VERTICAL
+                          gravity = Gravity.CENTER
+                          setPadding(dp(8), 0, dp(8), 0)
                       }
+                      val square = FrameLayout(this).apply {
+                          background = GradientDrawable().apply {
+                              cornerRadius = dp(16).toFloat()
+                              setColor(if (t != null) tileColors[i % tileColors.size] else 0x40FFFFFF.toInt())
+                              if (editMode) setStroke(dp(2), Color.WHITE)
+                          }
+                      }
+                      if (t != null) {
+                          val icon = ImageView(this)
+                          try {
+                              icon.setImageDrawable(packageManager.getActivityIcon(ComponentName(t.pkg, t.activity)))
+                          } catch (e: Throwable) { }
+                          square.addView(icon, FrameLayout.LayoutParams(dp(38), dp(38), Gravity.CENTER))
+                      } else {
+                          square.addView(TextView(this).apply {
+                              text = "+"; textSize = 26f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
+                          }, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
+                      }
+                      val label = TextView(this).apply {
+                          textSize = 10f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
+                          maxLines = 1
+                          ellipsize = android.text.TextUtils.TruncateAt.END
+                          text = t?.label ?: "إضافة"
+                          setPadding(0, dp(4), 0, 0)
+                      }
+                      col.addView(square, LinearLayout.LayoutParams(tileSize, tileSize))
+                      col.addView(label, LinearLayout.LayoutParams(dp(74), -2))
+                      col.setOnClickListener { onTileTap(i) }
+                      dockRow.addView(col)
                   }
+                  // أيقونة الإعدادات الثابتة في نهاية الصف
+                  val settingsCol = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      gravity = Gravity.CENTER
+                      setPadding(dp(8), 0, dp(8), 0)
+                  }
+                  val settingsSquare = FrameLayout(this).apply {
+                      background = GradientDrawable().apply {
+                          cornerRadius = dp(16).toFloat()
+                          setColor(0x60FFFFFF.toInt())
+                      }
+                      addView(TextView(this@MainActivity).apply {
+                          text = "⚙"; textSize = 26f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
+                      }, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
+                  }
+                  val settingsLabel = TextView(this).apply {
+                      textSize = 10f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
+                      text = "الإعدادات"
+                      setPadding(0, dp(4), 0, 0)
+                  }
+                  settingsCol.addView(settingsSquare, LinearLayout.LayoutParams(tileSize, tileSize))
+                  settingsCol.addView(settingsLabel, LinearLayout.LayoutParams(dp(74), -2))
+                  settingsCol.setOnClickListener { openSettingsDialog() }
+                  dockRow.addView(settingsCol)
               }
 
-              // ---------- Settings screen: background + reorder ----------
+              // ---------- قائمة الإعدادات ----------
               private fun openSettingsDialog() {
                   val sv = ScrollView(this)
                   val col = LinearLayout(this).apply {
@@ -555,11 +583,7 @@ jobs:
                       setPadding(dp(16), dp(16), dp(16), dp(16))
                   }
 
-                  col.addView(TextView(this).apply {
-                      text = "الخلفية"; textSize = 16f
-                      setTypeface(typeface, android.graphics.Typeface.BOLD)
-                      setPadding(0, 0, 0, 8)
-                  })
+                  col.addView(sectionTitle("الخلفية"))
                   col.addView(Button(this).apply {
                       text = "تغيير صورة الخلفية"
                       setOnClickListener { settingsDialog?.dismiss(); pickBackgroundImage() }
@@ -573,11 +597,21 @@ jobs:
                       }
                   })
 
-                  col.addView(TextView(this).apply {
-                      text = "ترتيب الاختصارات حول الحلقة"; textSize = 16f
-                      setTypeface(typeface, android.graphics.Typeface.BOLD)
-                      setPadding(0, 24, 0, 8)
+                  col.addView(sectionTitle("الوقت"))
+                  col.addView(Button(this).apply {
+                      text = "تغيير الدولة (الساعة العالمية)"
+                      setOnClickListener { settingsDialog?.dismiss(); openCityPicker() }
                   })
+                  col.addView(Button(this).apply {
+                      text = if (isSummerTime()) "التوقيت: صيفي (+1 س) — اضغط للتبديل" else "التوقيت: شتوي — اضغط للتبديل"
+                      setOnClickListener {
+                          toggleDst()
+                          settingsDialog?.dismiss()
+                          openSettingsDialog()
+                      }
+                  })
+
+                  col.addView(sectionTitle("ترتيب الاختصارات"))
                   for (i in 0 until FIXED_SLOTS) {
                       val t = slots[i]
                       val row = LinearLayout(this).apply {
@@ -589,25 +623,21 @@ jobs:
                           text = t?.label ?: "فارغ"; textSize = 14f
                           layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
                       }
-                      val upBtn = Button(this).apply {
-                          text = "▲"
+                      val leftBtn = Button(this).apply {
+                          text = "◀"
                           setOnClickListener {
                               swapSlots(i, (i - 1 + FIXED_SLOTS) % FIXED_SLOTS)
-                              settingsDialog?.dismiss()
-                              openSettingsDialog()
+                              settingsDialog?.dismiss(); openSettingsDialog()
                           }
                       }
-                      val downBtn = Button(this).apply {
-                          text = "▼"
+                      val rightBtn = Button(this).apply {
+                          text = "▶"
                           setOnClickListener {
                               swapSlots(i, (i + 1) % FIXED_SLOTS)
-                              settingsDialog?.dismiss()
-                              openSettingsDialog()
+                              settingsDialog?.dismiss(); openSettingsDialog()
                           }
                       }
-                      row.addView(label)
-                      row.addView(upBtn)
-                      row.addView(downBtn)
+                      row.addView(label); row.addView(leftBtn); row.addView(rightBtn)
                       col.addView(row)
                   }
 
@@ -620,31 +650,21 @@ jobs:
                   settingsDialog?.show()
               }
 
+              private fun sectionTitle(t: String) = TextView(this).apply {
+                  text = t; textSize = 16f
+                  setTypeface(typeface, android.graphics.Typeface.BOLD)
+                  setPadding(0, dp(16), 0, dp(6))
+              }
+
               private fun swapSlots(a: Int, b: Int) {
                   val tmp = slots[a]
                   slots[a] = slots[b]
                   slots[b] = tmp
                   saveSlots()
-                  buildBubbles()
+                  refreshDock()
               }
 
-              // ---------- Background: image or animated gradient ----------
-              private fun openBackgroundMenu() {
-                  val options = arrayOf("اختيار صورة من المعرض", "تدرّج ألوان متحرك")
-                  AlertDialog.Builder(this)
-                      .setTitle("خلفية الشاشة")
-                      .setItems(options) { _, which ->
-                          when (which) {
-                              0 -> pickBackgroundImage()
-                              1 -> {
-                                  prefs.edit().putBoolean("bg_mode_image", false).apply()
-                                  applyBackground()
-                              }
-                          }
-                      }
-                      .show()
-              }
-
+              // ---------- الخلفية: صورة أو تدرّج متحرك ----------
               private fun pickBackgroundImage() {
                   val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                       addCategory(Intent.CATEGORY_OPENABLE)
@@ -714,12 +734,7 @@ jobs:
 
               private fun toggleDst() {
                   prefs.edit().putBoolean("summer_time", !isSummerTime()).apply()
-                  updateDstBtnLabel()
                   updateClock()
-              }
-
-              private fun updateDstBtnLabel() {
-                  dstBtn.text = if (isSummerTime()) "التوقيت: صيفي (+1 س)" else "التوقيت: شتوي"
               }
 
               private fun cycleTheme() {
@@ -813,18 +828,7 @@ jobs:
                   val worldCal = Calendar.getInstance(tz)
                   worldCal.add(Calendar.HOUR_OF_DAY, offsetHours)
                   val worldAmpm = if (worldCal.get(Calendar.AM_PM) == Calendar.AM) "ص" else "م"
-                  worldBigTv.text = worldFmt.format(worldCal.time) + " " + worldAmpm
-                  worldCityLabelTv.text = selectedCityLabel()
-              }
-
-              override fun onResume() {
-                  super.onResume()
-                  mainHandler.post(tickRunnable)
-              }
-
-              override fun onPause() {
-                  super.onPause()
-                  mainHandler.removeCallbacks(tickRunnable)
+                  worldLineTv.text = "الوقت في ${selectedCityLabel()}: ${worldFmt.format(worldCal.time)} $worldAmpm"
               }
           }
           EOF_6
