@@ -327,9 +327,12 @@ jobs:
                   }
                   bottomRow.addView(dstBtn)
 
+                  val dm = resources.displayMetrics
+                  val ringSize = (min(dm.widthPixels, dm.heightPixels) * 0.92f).toInt()
+
                   col.addView(dateTv)
                   col.addView(weatherTv)
-                  col.addView(ringContainer, LinearLayout.LayoutParams(dp(440), dp(440)))
+                  col.addView(ringContainer, LinearLayout.LayoutParams(ringSize, ringSize))
                   col.addView(editHintTv)
                   col.addView(bottomRow)
 
@@ -465,8 +468,9 @@ jobs:
                       if (w == 0 || h == 0) return@post
                       val cx = w / 2f
                       val cy = h / 2f
-                      val bubbleSize = dp(74)
-                      val ringRadius = (min(w, h) / 2f) - bubbleSize / 2f - dp(10)
+                      val bubbleSize = dp(64)
+                      val boxHalf = dp(84) / 2f
+                      val ringRadius = (min(w, h) / 2f) - boxHalf - dp(6)
                       for (i in 0 until FIXED_SLOTS) {
                           val angle = Math.toRadians((-90.0 + i * (360.0 / FIXED_SLOTS)))
                           val bx = cx + ringRadius * cos(angle).toFloat()
@@ -499,15 +503,19 @@ jobs:
                           val label = TextView(this).apply {
                               textSize = 11f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
                               maxLines = 1
+                              ellipsize = android.text.TextUtils.TruncateAt.END
                               text = t?.label ?: "إضافة"
+                              setPadding(2, 2, 2, 2)
                           }
+                          val boxW = dp(84)
+                          val boxH = bubbleSize + dp(30)
                           bubble.addView(circle, LinearLayout.LayoutParams(bubbleSize, bubbleSize))
-                          bubble.addView(label, LinearLayout.LayoutParams(dp(90), -2))
+                          bubble.addView(label, LinearLayout.LayoutParams(boxW, -2))
                           bubble.setOnClickListener { onBubbleTap(i) }
 
-                          val lp = FrameLayout.LayoutParams(dp(90), bubbleSize + dp(28))
-                          lp.leftMargin = (bx - dp(90) / 2f).toInt()
-                          lp.topMargin = (by - bubbleSize / 2f).toInt()
+                          val lp = FrameLayout.LayoutParams(boxW, boxH)
+                          lp.leftMargin = (bx - boxW / 2f).toInt().coerceIn(0, (w - boxW).coerceAtLeast(0))
+                          lp.topMargin = (by - boxH / 2f).toInt().coerceIn(0, (h - boxH).coerceAtLeast(0))
                           ringContainer.addView(bubble, lp)
                       }
                   }
