@@ -50,8 +50,8 @@ jobs:
                   applicationId = "com.neta.home"
                   minSdk = 26
                   targetSdk = 34
-                  versionCode = 8
-                  versionName = "4.1"
+                  versionCode = 9
+                  versionName = "4.2"
               }
               signingConfigs {
                   getByName("debug") {
@@ -83,6 +83,12 @@ jobs:
               <uses-permission android:name="android.permission.INTERNET" />
               <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
               <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+              <queries>
+                  <intent>
+                      <action android:name="android.intent.action.MAIN" />
+                      <category android:name="android.intent.category.LAUNCHER" />
+                  </intent>
+              </queries>
               <application
                   android:label="شاشة نيتا الذكية"
                   android:supportsRtl="true"
