@@ -50,8 +50,21 @@ jobs:
                   applicationId = "com.neta.home"
                   minSdk = 26
                   targetSdk = 34
-                  versionCode = 7
-                  versionName = "4.0"
+                  versionCode = 8
+                  versionName = "4.1"
+              }
+              signingConfigs {
+                  getByName("debug") {
+                      storeFile = file("../neta-debug.keystore")
+                      storePassword = "netahome123"
+                      keyAlias = "netahome"
+                      keyPassword = "netahome123"
+                  }
+              }
+              buildTypes {
+                  getByName("debug") {
+                      signingConfig = signingConfigs.getByName("debug")
+                  }
               }
               compileOptions {
                   sourceCompatibility = JavaVersion.VERSION_17
@@ -721,6 +734,9 @@ jobs:
               }
           }
           EOF_6
+      - name: Write debug keystore
+        run: |
+          echo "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" | base64 -d > NetaHome/neta-debug.keystore
       - name: Build APK
         working-directory: NetaHome
         run: gradle assembleDebug --no-daemon
