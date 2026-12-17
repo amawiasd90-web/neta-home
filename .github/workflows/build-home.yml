@@ -50,8 +50,8 @@ jobs:
                   applicationId = "com.neta.home"
                   minSdk = 26
                   targetSdk = 34
-                  versionCode = 5
-                  versionName = "2.2"
+                  versionCode = 6
+                  versionName = "3.0"
               }
               compileOptions {
                   sourceCompatibility = JavaVersion.VERSION_17
@@ -105,11 +105,15 @@ jobs:
           import android.content.Intent
           import android.content.pm.PackageManager
           import android.content.pm.ResolveInfo
+          import android.graphics.Bitmap
           import android.graphics.Canvas
           import android.graphics.Color
           import android.graphics.Paint
+          import android.graphics.Path
           import android.graphics.RadialGradient
+          import android.graphics.RectF
           import android.graphics.Shader
+          import android.graphics.drawable.Drawable
           import android.graphics.drawable.GradientDrawable
           import android.location.Location
           import android.location.LocationManager
@@ -117,17 +121,13 @@ jobs:
           import android.os.Handler
           import android.os.Looper
           import android.util.Log
+          import android.view.GestureDetector
           import android.view.Gravity
           import android.view.MotionEvent
           import android.view.View
           import android.view.animation.LinearInterpolator
-          import android.widget.AdapterView
-          import android.widget.ArrayAdapter
-          import android.widget.BaseAdapter
           import android.widget.Button
           import android.widget.FrameLayout
-          import android.widget.GridView
-          import android.widget.ImageView
           import android.widget.LinearLayout
           import android.widget.TextView
           import androidx.core.app.ActivityCompat
@@ -139,19 +139,24 @@ jobs:
           import java.util.Locale
           import java.util.TimeZone
           import java.util.concurrent.Executors
+          import kotlin.math.atan2
+          import kotlin.math.cos
+          import kotlin.math.hypot
+          import kotlin.math.min
+          import kotlin.math.sin
           import org.json.JSONObject
 
           data class Tile(val label: String, val pkg: String, val activity: String)
 
           class BgView(ctx: Context) : View(ctx) {
-              var touchX = -1000f
-              var touchY = -1000f
+              var touchX = -2000f
+              var touchY = -2000f
               private val paint = Paint()
               fun pulse(x: Float, y: Float) { touchX = x; touchY = y; invalidate() }
               override fun onDraw(canvas: Canvas) {
                   super.onDraw(canvas)
-                  if (touchX > -999f) {
-                      val r = 260f
+                  if (touchX > -1999f) {
+                      val r = 280f
                       paint.shader = RadialGradient(touchX, touchY, r, 0x55FFFFFF, 0x00FFFFFF, Shader.TileMode.CLAMP)
                       canvas.drawCircle(touchX, touchY, r, paint)
                   }
@@ -165,11 +170,11 @@ jobs:
               private lateinit var dateTv: TextView
               private lateinit var weatherTv: TextView
               private lateinit var worldTimeTv: TextView
+              private lateinit var editHintTv: TextView
               private lateinit var dstBtn: Button
               private lateinit var root: FrameLayout
               private lateinit var bgView: BgView
-              private lateinit var grid: GridView
-              private lateinit var editHintTv: TextView
+              private lateinit var radialView: RadialMenuView
               private var editMode = false
               private val tiles = mutableListOf<Tile>()
               private var themeIdx = 0
@@ -220,6 +225,8 @@ jobs:
                   }
               }
 
+              private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+
               override fun onCreate(savedInstanceState: Bundle?) {
                   super.onCreate(savedInstanceState)
                   prefs = getSharedPreferences("neta_home_prefs", MODE_PRIVATE)
@@ -233,54 +240,34 @@ jobs:
 
                   bgView = BgView(this)
                   root.addView(bgView, FrameLayout.LayoutParams(-1, -1))
-                  root.setOnTouchListener { _, ev ->
-                      if (ev.action == MotionEvent.ACTION_DOWN || ev.action == MotionEvent.ACTION_MOVE) {
-                          bgView.pulse(ev.x, ev.y)
-                      }
-                      false
-                  }
-                  root.setOnLongClickListener { toggleEditMode(); true }
 
                   val col = LinearLayout(this).apply {
                       orientation = LinearLayout.VERTICAL
                       gravity = Gravity.CENTER
                   }
                   timeTv = TextView(this).apply {
-                      textSize = 70f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
+                      textSize = 44f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
                       setTypeface(typeface, android.graphics.Typeface.BOLD)
                   }
                   dateTv = TextView(this).apply {
-                      textSize = 18f; setTextColor(0xFFE0E0E0.toInt()); gravity = Gravity.CENTER
-                      setPadding(0, 8, 0, 4)
+                      textSize = 14f; setTextColor(0xFFE0E0E0.toInt()); gravity = Gravity.CENTER
+                      setPadding(0, 4, 0, 2)
                   }
                   weatherTv = TextView(this).apply {
-                      textSize = 20f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
+                      textSize = 15f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
                       text = "جاري جلب الطقس..."
-                      setPadding(0, 0, 0, 4)
                   }
                   worldTimeTv = TextView(this).apply {
-                      textSize = 16f; setTextColor(0xFFE0E0E0.toInt()); gravity = Gravity.CENTER
-                      setPadding(0, 0, 0, 16)
+                      textSize = 13f; setTextColor(0xFFE0E0E0.toInt()); gravity = Gravity.CENTER
+                      setPadding(0, 2, 0, 6)
                       setOnClickListener { openCityPicker() }
                   }
                   editHintTv = TextView(this).apply {
-                      textSize = 13f; setTextColor(0xCCFFFFFF.toInt()); gravity = Gravity.CENTER
-                      text = "اضغط مطولاً على الخلفية لإضافة أو حذف اختصارات"
+                      textSize = 12f; setTextColor(0xCCFFFFFF.toInt()); gravity = Gravity.CENTER
+                      text = "اضغط مطولاً على الحلقة لإضافة أو حذف اختصارات"
                   }
-                  grid = GridView(this).apply {
-                      numColumns = 5
-                      horizontalSpacing = 24
-                      verticalSpacing = 24
-                      setPadding(16, 8, 16, 8)
-                  }
-                  grid.adapter = TileAdapter()
-                  grid.onItemClickListener = AdapterView.OnItemClickListener { _, _, pos, _ ->
-                      if (editMode) {
-                          if (pos == tiles.size) openAppPicker() else removeTile(pos)
-                      } else {
-                          if (pos == tiles.size) openAllApps() else launchTile(tiles[pos])
-                      }
-                  }
+
+                  radialView = RadialMenuView(this)
 
                   val bottomRow = LinearLayout(this).apply {
                       orientation = LinearLayout.HORIZONTAL
@@ -289,10 +276,6 @@ jobs:
                   bottomRow.addView(Button(this).apply {
                       text = "تغيير الخلفية"
                       setOnClickListener { cycleTheme() }
-                  })
-                  bottomRow.addView(Button(this).apply {
-                      text = "كل التطبيقات"
-                      setOnClickListener { openAllApps() }
                   })
                   bottomRow.addView(Button(this).apply {
                       text = "تغيير الدولة"
@@ -307,7 +290,7 @@ jobs:
                   col.addView(dateTv)
                   col.addView(weatherTv)
                   col.addView(worldTimeTv)
-                  col.addView(grid, LinearLayout.LayoutParams(-2, -2))
+                  col.addView(radialView, LinearLayout.LayoutParams(dp(420), dp(420)))
                   col.addView(editHintTv)
                   col.addView(bottomRow)
 
@@ -348,7 +331,7 @@ jobs:
                   if (pos < tiles.size) {
                       tiles.removeAt(pos)
                       saveTiles()
-                      (grid.adapter as TileAdapter).notifyDataSetChanged()
+                      radialView.invalidate()
                   }
               }
 
@@ -383,7 +366,7 @@ jobs:
                           val ai = resolved[which].activityInfo
                           tiles.add(Tile(labels[which], ai.packageName, ai.name))
                           saveTiles()
-                          (grid.adapter as TileAdapter).notifyDataSetChanged()
+                          radialView.invalidate()
                       }
                       .setNegativeButton("إلغاء", null)
                       .show()
@@ -392,55 +375,137 @@ jobs:
               private fun toggleEditMode() {
                   editMode = !editMode
                   refreshEditUi()
-                  (grid.adapter as TileAdapter).notifyDataSetChanged()
+                  radialView.invalidate()
               }
 
               private fun refreshEditUi() {
-                  editHintTv.text = if (editMode) "وضع التعديل: اضغط + لإضافة، أو اضغط أي مربع لحذفه. اضغط مطولاً للخروج"
-                  else "اضغط مطولاً على الخلفية لإضافة أو حذف اختصارات"
+                  editHintTv.text = if (editMode) "وضع التعديل: اضغط + لإضافة، أو اضغط أي قطاع لحذفه. اضغط مطولاً للخروج"
+                  else "اضغط مطولاً على الحلقة لإضافة أو حذف اختصارات"
               }
 
-              // ---------- Tile grid adapter ----------
-              inner class TileAdapter : BaseAdapter() {
-                  override fun getCount() = tiles.size + 1
-                  override fun getItem(position: Int): Any = position
-                  override fun getItemId(position: Int) = position.toLong()
-                  override fun getView(position: Int, convertView: View?, parent: android.view.ViewGroup?): View {
-                      val box = LinearLayout(this@MainActivity).apply {
-                          orientation = LinearLayout.VERTICAL
-                          gravity = Gravity.CENTER
-                          setPadding(18, 18, 18, 18)
-                          val gdBox = GradientDrawable()
-                          gdBox.cornerRadius = 28f
-                          gdBox.setColor(if (editMode && position < tiles.size) 0x66FF5555 else 0x33FFFFFF)
-                          background = gdBox
+              private fun drawableToBitmap(d: Drawable, w: Int, h: Int): Bitmap {
+                  val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                  val c = Canvas(bmp)
+                  d.setBounds(0, 0, w, h)
+                  d.draw(c)
+                  return bmp
+              }
+
+              // ---------- Radial ring menu ----------
+              inner class RadialMenuView(ctx: Context) : View(ctx) {
+                  private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+                  private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                      style = Paint.Style.STROKE; strokeWidth = 3f; color = 0x55FFFFFF
+                  }
+                  private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                      color = Color.WHITE; textAlign = Paint.Align.CENTER; textSize = 24f
+                  }
+                  private val path = Path()
+
+                  private val gestureDetector = GestureDetector(ctx, object : GestureDetector.SimpleOnGestureListener() {
+                      override fun onDown(e: MotionEvent): Boolean = true
+                      override fun onLongPress(e: MotionEvent) { toggleEditMode() }
+                      override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
+                          handleTap(e.x, e.y); return true
                       }
-                      val icon = ImageView(this@MainActivity).apply {
-                          layoutParams = LinearLayout.LayoutParams(64, 64)
+                  })
+
+                  override fun onTouchEvent(event: MotionEvent): Boolean {
+                      if (event.action == MotionEvent.ACTION_DOWN || event.action == MotionEvent.ACTION_MOVE) {
+                          val loc = IntArray(2)
+                          getLocationOnScreen(loc)
+                          val rootLoc = IntArray(2)
+                          root.getLocationOnScreen(rootLoc)
+                          bgView.pulse(event.x + (loc[0] - rootLoc[0]), event.y + (loc[1] - rootLoc[1]))
                       }
-                      val label = TextView(this@MainActivity).apply {
-                          textSize = 11f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
-                          maxLines = 1
-                      }
-                      if (position == tiles.size) {
-                          label.text = if (editMode) "+ إضافة" else "كل التطبيقات"
+                      gestureDetector.onTouchEvent(event)
+                      return true
+                  }
+
+                  private fun handleTap(x: Float, y: Float) {
+                      val cx = width / 2f
+                      val cy = height / 2f
+                      val dx = x - cx
+                      val dy = y - cy
+                      val dist = hypot(dx.toDouble(), dy.toDouble()).toFloat()
+                      val outerR = min(width, height) / 2f * 0.97f
+                      val innerR = outerR * 0.5f
+                      if (dist < innerR || dist > outerR) return
+                      val n = tiles.size + 1
+                      var angDeg = Math.toDegrees(atan2(dy.toDouble(), dx.toDouble())).toFloat()
+                      angDeg = (angDeg + 90f + 360f) % 360f
+                      val sliceAngle = 360f / n
+                      val idx = (angDeg / sliceAngle).toInt().coerceIn(0, n - 1)
+                      if (editMode) {
+                          if (idx == tiles.size) openAppPicker() else removeTile(idx)
                       } else {
-                          val t = tiles[position]
-                          label.text = if (editMode) "حذف: ${t.label}" else t.label
-                          try {
-                              icon.setImageDrawable(packageManager.getActivityIcon(ComponentName(t.pkg, t.activity)))
-                          } catch (e: Throwable) { }
+                          if (idx == tiles.size) openAllApps() else launchTile(tiles[idx])
                       }
-                      box.addView(icon)
-                      box.addView(label)
-                      return box
+                  }
+
+                  override fun onDraw(canvas: Canvas) {
+                      super.onDraw(canvas)
+                      val cx = width / 2f
+                      val cy = height / 2f
+                      val outerR = min(width, height) / 2f * 0.97f
+                      val innerR = outerR * 0.5f
+                      val n = tiles.size + 1
+                      val sliceAngle = 360f / n
+                      val gapDeg = 3f
+                      val rectOuter = RectF(cx - outerR, cy - outerR, cx + outerR, cy + outerR)
+                      val rectInner = RectF(cx - innerR, cy - innerR, cx + innerR, cy + innerR)
+
+                      for (i in 0 until n) {
+                          val start = -90f + i * sliceAngle + gapDeg / 2f
+                          val sweep = sliceAngle - gapDeg
+                          path.reset()
+                          path.arcTo(rectOuter, start, sweep)
+                          path.arcTo(rectInner, start + sweep, -sweep)
+                          path.close()
+                          val isAddSlice = (i == tiles.size)
+                          fillPaint.style = Paint.Style.FILL
+                          fillPaint.color = when {
+                              isAddSlice -> 0x55FFFFFF
+                              editMode -> 0x66FF5555.toInt()
+                              else -> 0x33FFFFFF
+                          }
+                          canvas.drawPath(path, fillPaint)
+
+                          val midAngleRad = Math.toRadians((start + sweep / 2f).toDouble())
+                          val midR = (outerR + innerR) / 2f
+                          val px = cx + midR * cos(midAngleRad).toFloat()
+                          val py = cy + midR * sin(midAngleRad).toFloat()
+
+                          if (!isAddSlice) {
+                              try {
+                                  val t = tiles[i]
+                                  val d = packageManager.getActivityIcon(ComponentName(t.pkg, t.activity))
+                                  val sz = (innerR * 0.6f).toInt().coerceAtLeast(40)
+                                  val bmp = drawableToBitmap(d, sz, sz)
+                                  canvas.drawBitmap(bmp, px - sz / 2f, py - sz / 2f - 14f, null)
+                              } catch (e: Throwable) { }
+                              val label = if (editMode) "حذف" else tiles[i].label
+                              textPaint.textSize = 20f
+                              canvas.drawText(label, px, py + innerR * 0.42f, textPaint)
+                          } else {
+                              textPaint.textSize = 40f
+                              canvas.drawText("+", px, py, textPaint)
+                              textPaint.textSize = 18f
+                              val label = if (editMode) "إضافة" else "كل التطبيقات"
+                              canvas.drawText(label, px, py + 34f, textPaint)
+                          }
+                      }
+
+                      strokePaint.color = 0x55FFFFFF
+                      canvas.drawCircle(cx, cy, outerR, strokePaint)
+                      canvas.drawCircle(cx, cy, innerR, strokePaint)
                   }
               }
 
-              private fun selectedCityId(): String = prefs.getString("world_tz", "Asia/Riyadh") ?: "Asia/Riyadh"
+              private fun selectedCityId(): String = prefs.getString("world_tz", "Asia/Amman") ?: "Asia/Amman"
               private fun selectedCityLabel(): String {
                   val id = selectedCityId()
-                  return worldCities.firstOrNull { it.second == id }?.first ?: "مكة المكرمة"
+                  return worldCities.firstOrNull { it.second == id }?.first ?: "الأردن (عمّان)"
               }
 
               private fun openCityPicker() {
