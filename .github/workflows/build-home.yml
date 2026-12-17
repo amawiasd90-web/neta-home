@@ -489,9 +489,15 @@ jobs:
                       if (w == 0 || h == 0) return@post
                       val cx = w / 2f
                       val cy = h / 2f
-                      val bubbleSize = dp(64)
-                      val boxHalf = dp(84) / 2f
-                      val ringRadius = (min(w, h) / 2f) - boxHalf - dp(6)
+                      val bubbleSize = dp(52)
+                      val boxW = dp(66)
+                      val boxHalf = boxW / 2f
+                      // نصف قطر الحلقة بحيث يتسع لثماني فقاعات دون تلاصق: نحسب أقصى نصف قطر
+                      // تسمح به الشاشة، ثم نحسب أصغر نصف قطر يمنع التراكب بين الفقاعات المتجاورة،
+                      // ونأخذ الأصغر بينهما حتى لا تخرج الفقاعات عن حدود الدائرة.
+                      val maxFit = (min(w, h) / 2f) - boxHalf - dp(4)
+                      val neededForNoOverlap = (boxW * 1.15f) / (2f * kotlin.math.sin(Math.PI.toFloat() / FIXED_SLOTS))
+                      val ringRadius = min(maxFit, neededForNoOverlap)
                       for (i in 0 until FIXED_SLOTS) {
                           val angle = Math.toRadians((-90.0 + i * (360.0 / FIXED_SLOTS)))
                           val bx = cx + ringRadius * cos(angle).toFloat()
@@ -528,8 +534,7 @@ jobs:
                               text = t?.label ?: "إضافة"
                               setPadding(2, 2, 2, 2)
                           }
-                          val boxW = dp(84)
-                          val boxH = bubbleSize + dp(30)
+                          val boxH = bubbleSize + dp(26)
                           bubble.addView(circle, LinearLayout.LayoutParams(bubbleSize, bubbleSize))
                           bubble.addView(label, LinearLayout.LayoutParams(boxW, -2))
                           bubble.setOnClickListener { onBubbleTap(i) }
